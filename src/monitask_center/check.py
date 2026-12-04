@@ -36,9 +36,12 @@ def last_check_path() -> Path:
     return config.home_dir() / "last-check.json"
 
 
-def record_last_check(action: str, state: str, now: datetime | None = None) -> None:
+def record_last_check(action: str, state: str, now: datetime | None = None, reminded: str = "") -> None:
+    """*reminded*: ISO date of the reminder streak this check keeps going (see engine.cmd_check)."""
     path = last_check_path()
     data = {"time": (now or datetime.now()).isoformat(timespec="seconds"), "action": action, "state": state}
+    if reminded:
+        data["reminded"] = reminded
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
@@ -55,11 +58,14 @@ def record_last_check(action: str, state: str, now: datetime | None = None) -> N
 
 
 def last_check() -> dict | None:
-    """{"time", "action", "state"} or None when missing/corrupt."""
+    """{"time", "action", "state"} (+ "reminded" when set) or None when missing/corrupt."""
     try:
         data = json.loads(last_check_path().read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     if isinstance(data, dict) and all(isinstance(data.get(k), str) for k in ("time", "action", "state")):
-        return {k: data[k] for k in ("time", "action", "state")}
+        out = {k: data[k] for k in ("time", "action", "state")}
+        if isinstance(data.get("reminded"), str):
+            out["reminded"] = data["reminded"]
+        return out
     return None

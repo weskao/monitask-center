@@ -214,6 +214,12 @@ def cmd_check() -> int:
         notify.log(note)
     now = datetime.now()
     hour = now.hour
+    today = f"{now:%Y-%m-%d}"
+    prev = check.last_check()  # still the previous run: recorded below
+    # Reminded today and no check since saw the timer run (a locked screen or lunch skip must not reset it);
+    # the time fallback reads records written before the "reminded" key existed.
+    again = bool(prev) and (prev.get("reminded") == today
+                            or (prev["action"] == "remind" and prev["time"].startswith(today)))
     # Pure window gate first: no calendar access (download / warning) and no state read.
     action = check.decide(hour, settings, (True, "workday"), "timing")
     wd, state, reason = None, "n/a", t("check.reason_unchecked")
@@ -224,15 +230,14 @@ def cmd_check() -> int:
         if action in ("ok", "pause"):  # lunch needs the real state to know whether to pause
             if not gui_session_available():
                 notify.log(t("check.locked"))
-                check.record_last_check("locked", "n/a")  # quiet and read-only, but not stale
+                # quiet and read-only, but not stale
+                check.record_last_check("locked", "n/a", reminded=today if again else "")
                 return 0
             state = read_state()
             action = check.decide(hour, settings, wd, state)
     notify.log(t("check.decision", hour=hour, action=action_text(action),
                  state=state_text(state), reason=reason))
     if action == "remind":
-        prev = check.last_check()  # still the previous run: recorded below
-        again = bool(prev and prev["action"] == "remind" and prev["time"].startswith(f"{now:%Y-%m-%d}"))
         paused = state == "paused"
         if again:  # still not timing after a reminder today: louder, with the picture
             key = "check.remind_again_paused" if paused else "check.remind_again_not_running"
@@ -244,7 +249,8 @@ def cmd_check() -> int:
         notify.notify(t("check.warn_unknown", error=_last_error or state), settings.telegram)
     elif action in ("play", "pause"):
         action = press(action, settings.telegram)
-    check.record_last_check(action, state)
+    keeps = action == "remind" or (again and state not in check.QUIET_STATES and action != "play")
+    check.record_last_check(action, state, reminded=today if keeps else "")
     return 0
 
 

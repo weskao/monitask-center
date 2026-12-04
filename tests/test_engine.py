@@ -433,6 +433,28 @@ def test_cmd_check_repeat_reminder_escalates_with_the_picture(routed):
     assert routed.REMIND_IMAGE.is_file()
 
 
+def test_cmd_check_locked_screen_between_reminders_keeps_the_escalation(routed):
+    routed.world.hour, routed.world.state = 15, "paused"
+    routed.cmd_check()
+    routed.world.session = {"kCGSSessionOnConsoleKey": True, "CGSSessionScreenIsLocked": True}
+    for hour in (16, 17):  # several locked hours in a row: none of them saw the timer running
+        routed.world.hour = hour
+        routed.cmd_check()
+    routed.world.session = {"kCGSSessionOnConsoleKey": True}
+    routed.world.hour = 18
+    routed.cmd_check()
+    assert [m for m, _ in routed.sent] == [routed.t("check.remind_paused"), routed.t("check.remind_again_paused")]
+    assert routed.photos == [None, routed.REMIND_IMAGE]
+
+
+def test_cmd_check_reminder_from_an_older_version_record_still_escalates(routed):
+    from monitask_center import check
+    check.record_last_check("remind", "paused")  # pre-upgrade record: no "reminded" key
+    routed.world.hour, routed.world.state = 15, "paused"
+    routed.cmd_check()
+    assert routed.photos == [routed.REMIND_IMAGE]
+
+
 def test_cmd_check_reminder_after_a_quiet_check_is_not_escalated(routed):
     routed.world.hour, routed.world.state = 14, "paused"
     routed.cmd_check()
