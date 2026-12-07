@@ -1,3 +1,13 @@
+## [1.12.1] - 2026-12-07
+
+### 🐛 Bug Fixes
+
+- **check:** Keep reminder escalation across locks
+
+### 📚 Documentation
+
+- **readme:** Add escalated reminder text and example
+- **readme:** Add escalated reminder screenshot
 ## [1.12.0] - 2026-11-18
 
 ### 🚀 Features
