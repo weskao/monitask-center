@@ -1,3 +1,8 @@
+## [1.12.2] - 2026-12-11
+
+### 🐛 Bug Fixes
+
+- **activity:** Reinstall a browser another playwright install removed
 ## [1.12.1] - 2026-12-07
 
 ### 🐛 Bug Fixes
