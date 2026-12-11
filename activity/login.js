@@ -2,12 +2,12 @@
 // First login: open a visible browser to Monitask and log in by hand (type the password yourself).
 // After a successful login the session is saved in profile/, which fetch.js reuses headlessly.
 const { chromium } = require('playwright');
-const { PROFILE_DIR, reportUrl, taipeiParts, fetchActivity } = require('./lib');
+const { reportUrl, taipeiParts, fetchActivity, launchBrowser } = require('./lib');
 
 (async () => {
   const { year, month, day } = taipeiParts();
   const url = reportUrl(`${month}/${day}/${year}`);
-  const ctx = await chromium.launchPersistentContext(PROFILE_DIR, {
+  const ctx = await launchBrowser(chromium, {
     headless: false,
     viewport: null,
     args: ['--no-first-run'],

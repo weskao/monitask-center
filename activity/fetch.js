@@ -7,7 +7,7 @@ const { execFileSync, spawnSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { PROFILE_DIR, workWindow, fetchActivity, taipeiParts } = require('./lib');
+const { workWindow, fetchActivity, launchBrowser, taipeiParts } = require('./lib');
 
 const TG_SEND = path.join(os.homedir(), '.claude/scripts/tg-send.sh');
 const REPO_DIR = path.join(__dirname, '..');
@@ -87,19 +87,21 @@ function alertLow(a, w, machine, hour, minute) {
   if (!report && !alert && !RECORD) { log(`非工作時窗（今日=${w.shift}），略過`); return; }
   if (!TTY) log(`本次執行：整點報表=${report ? '是' : '否'} 低活動率檢查=${alert ? `是（門檻 ${w.threshold}%）` : '否'}`);
 
-  const ctx = await chromium.launchPersistentContext(PROFILE_DIR, {
-    headless: true,
-    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-    viewport: { width: 1440, height: 900 },
-  });
+  let ctx;
   try {
     let a;
     try {
+      ctx = await launchBrowser(chromium, {
+        headless: true,
+        userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        viewport: { width: 1440, height: 900 },
+      });
       a = await fetchActivity(ctx.request, w.reportDate);
     } catch (error) {
+      // Playwright's launch errors add a multi-line banner and browser logs: the first line names the cause.
       const detail = error.message === '登入過期'
         ? `登入過期，請執行 bash "${path.join(__dirname, 'run.sh')}" login 重登。`
-        : error.message;
+        : String(error.message).split('\n')[0];
       log(detail);
       // Only the hourly report tells Telegram: a failure must not repeat on every alert tick.
       if (report) notify(`⚠️ Monitask 活動率抓取失敗：${detail}\n🖥️ ${host()}`);
@@ -130,6 +132,6 @@ function alertLow(a, w, machine, hour, minute) {
     }
     if (alert) alertLow(a, w, machine, hour, minute);
   } finally {
-    await ctx.close();
+    if (ctx) await ctx.close();
   }
 })().catch((error) => { log(`抓取失敗：${error.name}`); process.exitCode = 1; });

@@ -360,14 +360,19 @@ def test_activity_reports_the_latest_slot_with_its_own_time(slots, expected):
 
 
 def _deliver(status: str, receipt: str, daily: str, tty: bool,
-             slots: str = "", window: dict | None = None) -> subprocess.CompletedProcess:
+             slots: str = "", window: dict | None = None,
+             launch_errors: tuple[str, ...] = ()) -> subprocess.CompletedProcess:
+    """launch_errors: what each browser launch throws, in order, before one succeeds."""
     script = """
-const [status, receipt, daily, tty, slots, window] = process.argv.slice(1);
+const [status, receipt, daily, tty, slots, window, launchErrors] = process.argv.slice(1);
 process.stdout.isTTY = tty === 'true';
 const lib = require('./activity/lib');
 lib.workWindow = () => JSON.parse(window);
 const child = require('child_process');
-child.execFileSync = () => 'Test Host';
+child.execFileSync = (_cmd, args) => {
+  if (args.includes('install')) { console.error('RAN ' + JSON.stringify(args.slice(1))); return ''; }
+  return 'Test Host';
+};
 child.spawnSync = (_cmd, args) => {
   console.error('SENT ' + JSON.stringify(args[2]));
   return {status: Number(status), stderr: receipt};
@@ -382,17 +387,22 @@ const Module = require('module');
 const load = Module._load;
 Module._load = function(name, ...args) {
   if (name === 'playwright') return {chromium: {
-    launchPersistentContext: async () => ({request, close: async () => {}}),
+    launchPersistentContext: async () => {
+      const error = errors.shift();
+      if (error) throw new Error(error);
+      return {request, close: async () => {}};
+    },
   }};
   return load.call(this, name, ...args);
 };
+const errors = JSON.parse(launchErrors);
 require('./activity/fetch');
 """
     env = {k: v for k, v in os.environ.items() if k != "NO_COLOR"}
     window = window or {"ok": True, "iso": "2026-10-07", "reportDate": "10/07/2026",
                         "state": str(config.home_dir() / "activity-alert.json")}
     return subprocess.run(["node", "-e", script, status, receipt, daily, str(tty).lower(), slots,
-                           json.dumps(window)],
+                           json.dumps(window), json.dumps(list(launch_errors))],
                           cwd=ROOT, capture_output=True, text=True, env=env)
 
 
@@ -502,3 +512,29 @@ def test_activity_report_tick_sends_the_report_and_the_alert(tmp_path):
 def test_activity_fetch_failure_on_an_alert_only_tick_is_logged_not_sent(tmp_path):
     result = _deliver("0", RECEIPT, "101", tty=False, window=_alert_window(tmp_path))
     assert _sent(result) == [] and "報表資料缺少有效的活動率" in result.stdout
+
+
+MISSING = ("browserType.launchPersistentContext: Executable doesn't exist at /x/chrome-headless-shell\n"
+           "╔════╗\n║ Looks like Playwright was just installed or updated. ║")
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="activity requires Node")
+def test_activity_reinstalls_a_browser_another_install_removed_and_still_reports():
+    # Another project's `playwright install` garbage-collects revisions no registered install needs.
+    result = _deliver("0", RECEIPT, "65", tty=False, launch_errors=(MISSING,))
+    assert result.returncode == 0
+    ran = [json.loads(line[4:]) for line in result.stderr.splitlines() if line.startswith("RAN ")]
+    assert ran == [["install", "chromium-headless-shell"]]
+    [report] = _sent(result)
+    assert report.startswith("📊 Monitask 活動率")
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="activity requires Node")
+def test_activity_launch_failure_names_its_cause_and_tells_the_hourly_report():
+    cause = "browserType.launchPersistentContext: Target page, context or browser has been closed"
+    result = _deliver("0", RECEIPT, "65", tty=False, launch_errors=(cause + "\nBrowser logs: ...",))
+    assert result.returncode == 1
+    assert "RAN " not in result.stderr  # only a missing browser is reinstalled
+    assert "抓取失敗：Error" not in result.stdout and cause in result.stdout
+    [message] = _sent(result)
+    assert message.startswith(f"⚠️ Monitask 活動率抓取失敗：{cause}\n")

@@ -104,6 +104,8 @@ bash activity/install.sh install
 
 登入 session 存在 `~/Library/Application Support/MonitaskCenter/activity/profile/`(只有一份，從 checkout 或複本執行 `login` 都寫到這裡)。
 
+瀏覽器放在 Playwright 共用快取(`~/Library/Caches/ms-playwright`)；其他專案執行 `playwright install` 時可能清掉本排程需要的版本。啟動時發現瀏覽器不見，`fetch`／`login` 會自動用本排程的 Playwright 重新安裝一次(下載約 100 MB，同時登記此複本，之後不再被清掉)再重試；仍失敗時日誌與整點報表的 Telegram 會寫出實際原因，不再只有「抓取失敗：Error」。
+
 個別報表設定可在 `~/.monitask-center/.env`(權限 600)加入 `.env.example` 所列的 `MONITASK_ACTIVITY_TIMEZONE`（Windows 時區名稱，預設 `Taipei Standard Time`）及選填的 `MONITASK_ACTIVITY_MEMBER_ID`（空白表示本人）。安裝時會把專案 `.env` 裡的 `MONITASK_ACTIVITY_*`、`TG_CHAT_ID` 合併進去(不覆寫既有值；`TG_BOT_TOKEN` 只在 Keychain 沒有 token 時才複製)。指定其他成員需登入帳號具有其報表權限；若伺服器選出的成員不符設定，程式會拒絕傳送。報表時區不會改變主設定的工作日與通知排程。每次排程都會重新讀取 `~/.monitask-center/.env`，更改這些值不需重新安裝；登入過期時重跑 `bash activity/run.sh login`。要立即以當下時間發送一次活動率（不受工作時窗限制），執行 `monitask-center activity`（或 `--activity`、`bash activity/run.sh now`）。此端點屬網站內部介面，格式仍可能改動。「最近紀錄」顯示報表中最新一段 10 分鐘的活動率及其起始時間（例如 14:25 傳送時顯示 14:20 那段）；該段尚未滿 10 分鐘時會標出實際分鐘數，計時已停止時則顯示最後一段的時間。
 
 **低活動率提醒：** 活動率排程每 10 分鐘喚醒一次，依 `--config` 的「活動率檢查頻率」(預設每 10 分鐘，從開始時間起算，例如 10:00 開始、每 40 分鐘即 10:00、10:40、11:20…)比對**今日活動**與「活動率提醒門檻」(預設 60%)。低於門檻時發一則 Telegram 提醒，說明今日活動率、門檻與差距、最近紀錄，並提醒確認 Monitask 是否仍在記錄、離座請暫停計時。同一段 10 分鐘紀錄只提醒一次(記在 `~/.monitask-center/activity-alert.json`，送達後才記錄，失敗則下次重試)。只在「活動率提醒」開啟、工作日的開始～結束時間內(含結束整點，午休略過除外)且 Telegram 開啟時檢查；整點報表照舊。只在提醒時段內抓取失敗不會發 Telegram，只寫日誌，避免每 10 分鐘重複告警；`monitask-center activity` 只發報表，不觸發提醒。

@@ -2,7 +2,7 @@
 // Shared: Taipei time, work window, report URL, activity-rate parsing.
 const fs = require('fs');
 const path = require('path');
-const { execFileSync } = require('child_process');
+const child = require('child_process');
 
 const HERE = __dirname;
 const CONFIG = JSON.parse(fs.readFileSync(path.join(HERE, 'config.json'), 'utf8'));
@@ -56,7 +56,7 @@ print(json.dumps({"ok": ok, "alert": alert, "shift": reason, "threshold": s.acti
   // The runtime's python copy, plus pylibs for telegram-kit.
   const python = process.env.MONITASK_ACTIVITY_PYTHON
     || path.join(RUNTIME, 'MonitaskCenter.app/Contents/MacOS/python-runner');
-  const result = execFileSync(python, ['-c', script, iso, hour, minute], { encoding: 'utf8', timeout: 15000,
+  const result = child.execFileSync(python, ['-c', script, iso, hour, minute], { encoding: 'utf8', timeout: 15000,
     env: { ...process.env, PYTHONPATH: `${SRC}:${path.join(RUNTIME, 'pylibs')}` } });
   return { ...JSON.parse(result), iso, reportDate: `${month}/${day}/${year}` };
 }
@@ -128,11 +128,25 @@ async function fetchActivity(request, reportDate) {
   return { ...parseActivity(text), latest: latestSlot(html), daily, total, shots };
 }
 
+// Another project's `playwright install` deletes browser revisions no registered install needs; this copy is
+// registered only by installing from it. So a missing browser is installed once (registering it) and retried.
+async function launchBrowser(chromium, options) {
+  try {
+    return await chromium.launchPersistentContext(PROFILE_DIR, options);
+  } catch (error) {
+    if (!/Executable doesn't exist/.test(error.message)) throw error;
+    const cli = path.join(path.dirname(require.resolve('playwright/package.json')), 'cli.js');
+    child.execFileSync(process.execPath, [cli, 'install', options.headless ? 'chromium-headless-shell' : 'chromium'],
+      { stdio: ['ignore', 'ignore', 'inherit'], timeout: 600000 });
+    return chromium.launchPersistentContext(PROFILE_DIR, options);
+  }
+}
+
 function isLoginPage(url, text) {
   return /\/identity\/login/i.test(url) || /Log In|登入|登录/.test(text || '');
 }
 
 module.exports = {
   CONFIG, PROFILE_DIR, taipeiParts, workWindow, reportUrl,
-  parseActivity, isLoginPage, fetchActivity,
+  parseActivity, isLoginPage, fetchActivity, launchBrowser,
 };
