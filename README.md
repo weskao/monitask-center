@@ -38,8 +38,8 @@
 
 - 只會按 Monitask 的「播放」或「暫停」，且只有 `check.decide()` 判定需要時才按：沒有 Dock 點擊、不自動回應彈窗、不關閉 App。App 沒開或視窗被隱藏時，才會 `open -a Monitask` 並等待控制項出現(最長 30 秒)，按下後輪詢確認狀態真的改變。
 - 離座不補點、不偽造工時，也沒有 F13 / 合成輸入 / 補活動。
-- 狀態讀取集中在 `engine.py` 的 `read_state()`：先確認 App 是否執行，再讀 `~/Library/Application Support/Monitask/Periods/` 中最後修改的非空 JSON；`DateEnd` 距今小於 180 秒視為 `timing`，否則為 `paused`。`DateEnd` 隨計時持續推進；`DateLastActive` 只反映最後操作時間，閒置時仍可能正在計時，因此不作為暫停依據。Monitask 上傳後會刪除 Period 檔，所以目錄內沒有非空 JSON(只剩 0 位元組殘檔或為空)也視為 `paused`。不需 Accessibility(AX)權限；自動播放/暫停仍透過 `set_playing()` 使用 AX，並以按鈕狀態即時確認結果。
-- 180 秒是暫定門檻(`PERIOD_MAX_AGE_S`)；檔案約每分鐘更新，暫停後最多約 3 分鐘才會辨識為 `paused`。尚待實際暫停觀察校準；此判定仍是檔案時間推估，不能保證等同計時器即時狀態。
+- 狀態讀取集中在 `engine.py` 的 `read_state()`。確認 App 正在執行後，優先用輔助使用(AX)讀取播放／暫停按鈕的即時狀態；Monitask 在計時時收起視窗，成功讀到空的視窗清單會記為 `hidden`。讀取過程不會打開視窗或按按鈕。
+- 未授權 AX 或無法判讀控制項時，改讀 `~/Library/Application Support/Monitask/Periods/` 中最後修改的非空 JSON。`DateEnd` 距今小於 180 秒視為 `timing`，太舊或沒有非空 JSON 時視為 `paused`。檔案約每分鐘更新，上傳後會刪除，備援判斷在剛開始計時或暫停時可能有延遲。
 
 ## 每個工作日會發生什麼
 
@@ -51,7 +51,7 @@ launchd 在設定的整點喚醒 `check`（預設 10:00 ~ 18:00，每 1 小時�
 
 | 狀態 | 行為 |
 |------|------|
-| `timing`(計時中；`running` 視同) | 安靜，只寫日誌 |
+| `timing` / `hidden`(計時中；`running` 視同) | 安靜，只寫日誌 |
 | `paused`(已暫停) / `not-running`(App 沒開) | **開始時間與午休結束那一次**(預設 10:00、13:00)：必要時開啟 Monitask 並**自動按播放**，成功或失敗都通知；其餘整點只發提醒通知(「自動播放/暫停」關閉時，全部只發提醒)；同一天內已提醒過、之後沒有任何檢查看到計時中，這次仍未計時，改發 🚨 升級文案並附 1:1 圖片(圖片失敗則退回純文字) |
 | `unknown`(Period 目錄缺少或無法讀取、最新檔案格式錯誤或時間戳記不合法) | 發一則警告通知 |
 
@@ -115,7 +115,7 @@ bash activity/install.sh install
 **活動率日誌**：`~/Library/Application Support/MonitaskCenter/activity.out` 記錄每次執行的判斷(是否整點報表、是否檢查低活動率與門檻、未低於門檻、已提醒略過、讀取主設定失敗的原因)、傳送回條，以及 `install.sh` 的同步、搬移與載入紀錄；`activity.err` 是排程本身無法啟動時的錯誤(例如 `Operation not permitted`)。自動搬移的結果另記在 `monitask.log`。
 
 - **執行環境全自動**：全部放在 `~/Library/Application Support/MonitaskCenter/`，不依賴任何 checkout。缺少 `python@3.13` 時用 Homebrew 安裝，把 PyObjC 裝到 `pylibs/`；產生 `MonitaskCenter.app`(內含 python runner)與 launchd 進入點 `run.sh`；runner 損壞或版本不符時自動重建並重新簽章。再次執行只修復壞掉的部分，所以已授予的 Accessibility 權限會保留。
-- **安裝與狀態監看不需 Accessibility**。若要自動播放/暫停(`--config` 的「自動播放/暫停」，預設開啟)或下班停止計時，仍需到「系統設定 → 隱私權與安全性 → 輔助使用」授權 `MonitaskCenter.app`(`install` 會檢查並引導，見上)；未授權時動作會回報失敗並通知、結果寫入 `monitask.log`，且 runner 會請 macOS 重新跳出授權詢問，監看與一般提醒照常運作。關閉「自動播放/暫停」後只通知、不操作 Monitask，也就不需要此授權。`dump-windows` 診斷也需要 AX。
+- **即時狀態、自動播放／暫停與下班停止計時使用 Accessibility**。可在「系統設定 → 隱私權與安全性 → 輔助使用」授權 `MonitaskCenter.app`(`install` 會檢查並引導，見上)。未授權時，監看與一般提醒會使用檔案備援；需要按按鈕的動作會回報失敗、通知並寫入 `monitask.log`，runner 也會請 macOS 顯示授權詢問。`dump-windows` 診斷也需要 AX。
 - **Telegram 是選用功能**：token 存於作業系統認證存放區(macOS Keychain / Secret Service / Windows Credential Manager)，以 `monitask-center --config` 的「Telegram Bot Token」列編輯，畫面上只顯示遮罩；chat id 是識別碼而非密鑰，直接存於 `config.json`。設定完成後會立即發送一則測試通知；安裝程式不檢驗是否送達，請自行到 Telegram 確認。本機沒有認證存放區時，`install` 才退回寫入 `~/.monitask-center/.env`(權限 600，範例見 `.env.example`)；既有的 `.env` token 會在下次 `install` 自動搬進認證存放區並從檔案移除。活動率排程(`activity/run.sh`)同樣優先使用 Keychain 的 token，專案 `.env` 的 `TG_BOT_TOKEN` 只在 Keychain 沒有時使用。Telegram 關閉或傳送失敗時退回 macOS 通知。
 
 ## 設定:`monitask-center --config`
@@ -243,7 +243,7 @@ launchctl kickstart -k gui/$(id -u)/com.monitask-center.check
 | 路徑 | 角色 |
 |------|------|
 | `TODO.md` | 待辦與建議事項 |
-| `src/monitask_center/engine.py` | 狀態引擎(本機 Period 檔案；按鈕操作使用 AX)，含 `set_playing()` 按播放/暫停。子命令：`check` / `overtime` / `status` / `dump-windows`；`read_state()` 回傳 `timing` / `paused` / `unknown` / `not-running` |
+| `src/monitask_center/engine.py` | 狀態引擎(即時 AX 狀態與本機 Period 備援)，含 `set_playing()` 按播放/暫停。子命令：`check` / `overtime` / `status` / `dump-windows`；`read_state()` 回傳 `timing` / `hidden` / `paused` / `unknown` / `not-running` |
 | `src/monitask_center/_pyfix/sitecustomize.py` | 補 `platform.mac_ver()`(僅 pip 下載 wheel 時用到) |
 | `src/monitask_center/` | `uv tool` 指令套件(僅標準函式庫)：`cli.py` 指令入口、`config.py` 設定、`update_check.py` 更新檢查(與 aicp 共用同一份)、`check.py` 判斷與上次檢查紀錄、`workday.py` 工作日、`launchd.py` 排程、`install.py` 安裝、`status.py` 狀態、`notify.py` 通知與日誌、`i18n.py` 多語系 |
 | `src/monitask_center/tui/` | `--config` 選單：`menu.py`、`present.py`、`keyreader.py`、`logo.py`(兩種尺寸的標題 logo) |

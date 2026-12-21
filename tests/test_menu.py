@@ -800,6 +800,7 @@ def test_activity_switch_back_on_restores_the_kept_values():
 
 @pytest.mark.parametrize("on,tone", [(True, present.GREEN), (False, present.GREY)])
 def test_toggle_values_are_colored_by_state(monkeypatch, on, tone):
+    monkeypatch.delenv("NO_COLOR", raising=False)
     config.save(config.Settings(activity_alert=on))
     _, output = run_tui(monkeypatch, ["quit"])
     word = t("common.on" if on else "common.off")
@@ -807,6 +808,7 @@ def test_toggle_values_are_colored_by_state(monkeypatch, on, tone):
 
 
 def test_locked_activity_rows_are_grey(monkeypatch):
+    monkeypatch.delenv("NO_COLOR", raising=False)
     config.save(config.Settings(activity_alert=False))
     _, output = run_tui(monkeypatch, ["quit"])
     assert f"\x1b[{present.GREY}m{t('tui.value.inactive')}\x1b[0m" in output
