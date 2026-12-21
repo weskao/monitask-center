@@ -1,3 +1,12 @@
+## [1.12.3] - 2026-12-21
+
+### 🐛 Bug Fixes
+
+- **check:** Prefer live monitask timer state
+
+### 🧪 Testing
+
+- **tui:** Isolate color assertions from NO_COLOR
 ## [1.12.2] - 2026-12-11
 
 ### 🐛 Bug Fixes
