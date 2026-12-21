@@ -1,4 +1,4 @@
-"""Monitask state engine (local Period files): `python -m monitask_center.engine`, run by run.sh
+"""Monitask state engine: `python -m monitask_center.engine`, run by run.sh
 under the python copy inside MonitaskCenter.app.
 
 Commands:
@@ -9,8 +9,8 @@ Commands:
   status       key=value lines (accessibility_trusted, running, state, gui_session)
   dump-windows  print window / control structure
 
-Reads state without AX; Play/Pause (set_playing) still requires AX and only runs when
-check.decide() says so. AX confirms button actions immediately; Period updates can lag.
+Reads live AX state when available, with local Period files as a fallback. Play/Pause
+(set_playing) requires AX and only runs when check.decide() says so.
 """
 
 from __future__ import annotations
@@ -97,31 +97,47 @@ def _collect(element, role: str, out: list) -> None:
             _collect(c, role, out)
 
 
-def windows(app) -> list:
-    return list(ax_value(ax_app_element(app), "AXWindows") or [])
+def windows(app) -> list | None:
+    value = ax_value(ax_app_element(app), "AXWindows")
+    return None if value is None else list(value)
 
 
-def checkboxes(app) -> list:
+def checkboxes(wins: list) -> list:
     out: list = []
-    for w in windows(app):
+    for w in wins:
         _collect(w, "AXCheckBox", out)
     return out
 
 
-def _is_timing(play, pause) -> bool:
+def _is_timing(play, pause) -> bool | None:
     if ax_value(play, "AXValue"):
         return True
     # A panel reopened while tracking shows a stale Play value of 0; Play disabled + Pause
     # enabled is the reliable "tracking" signal.
-    return not ax_value(play, "AXEnabled") and bool(ax_value(pause, "AXEnabled"))
+    play_enabled = ax_value(play, "AXEnabled")
+    pause_enabled = ax_value(pause, "AXEnabled")
+    if play_enabled is not None and pause_enabled is not None and play_enabled != pause_enabled:
+        return bool(pause_enabled)
+    return None
 
 
 def read_state() -> str:
-    """not-running | unknown | timing | paused. Read-only; no AX permission needed."""
+    """not-running | unknown | hidden | timing | paused. Read-only, with or without AX."""
     global _last_error
     _last_error = ""
-    if running_app() is None:
+    app = running_app()
+    if app is None:
         return "not-running"
+    if AX.AXIsProcessTrusted():
+        try:
+            wins = windows(app)
+            if wins == []:  # Monitask hides its window while timing.
+                return "hidden"
+            boxes = checkboxes(wins or [])
+            if len(boxes) >= 2 and (timing := _is_timing(boxes[0], boxes[1])) is not None:
+                return "timing" if timing else "paused"
+        except RuntimeError:  # AX access may be revoked after the trust check.
+            pass
     try:
         periods = Path.home() / "Library/Application Support/Monitask/Periods"
         stats = ((p.stat(), p) for p in periods.iterdir() if p.suffix == ".json")
@@ -160,7 +176,7 @@ def set_playing(playing: bool) -> bool:
     opened = False
     while time.monotonic() < deadline:
         app = running_app()
-        boxes = checkboxes(app) if app else []
+        boxes = checkboxes(windows(app) or []) if app is not None else []
         if len(boxes) >= 2:
             break
         if not opened:
@@ -175,9 +191,10 @@ def set_playing(playing: bool) -> bool:
     while time.monotonic() < deadline:
         app = running_app()
         if app is not None:
-            if playing and not windows(app):  # Monitask hides its window once timing
+            wins = windows(app)
+            if playing and wins == []:  # Monitask hides its window once timing
                 return True
-            boxes = checkboxes(app)
+            boxes = checkboxes(wins or [])
             if len(boxes) >= 2 and _is_timing(boxes[0], boxes[1]) == playing:
                 return True
         time.sleep(POLL_S)
@@ -341,7 +358,7 @@ def cmd_dump_windows() -> int:
     if app is None:
         print(t("engine.not_running"))
         return 0
-    for i, w in enumerate(windows(app)):
+    for i, w in enumerate(windows(app) or []):
         print(t("engine.window", index=i, title=repr(ax_value(w, "AXTitle")),
                 subrole=repr(ax_value(w, "AXSubrole"))))
         boxes: list = []

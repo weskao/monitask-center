@@ -3,7 +3,7 @@ import json
 import os
 import sys
 import types
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from datetime import time as dt_time
 from pathlib import Path
 
@@ -36,7 +36,7 @@ class FakeApp:
 @pytest.fixture
 def engine(monkeypatch):
     """engine.py imported against fake pyobjc modules (pyobjc is not installable in the uv env)."""
-    world = types.SimpleNamespace(apps=[FakeApp()], trusted=True, windows=[], pressed=[], on_press=None,
+    world = types.SimpleNamespace(apps=[FakeApp()], trusted=True, windows=None, pressed=[], on_press=None,
                                   session={"kCGSSessionOnConsoleKey": True, "CGSSessionScreenIsLocked": False})
     appkit = types.ModuleType("AppKit")
     appkit.NSWorkspace = types.SimpleNamespace(sharedWorkspace=lambda: types.SimpleNamespace(
@@ -333,6 +333,41 @@ def stage(engine, monkeypatch):
 def box(windows, index):
     """The index-th checkbox of a controls() window: 0 = Play, 1 = Pause."""
     return windows[0].attrs["AXChildren"][0].attrs["AXChildren"][index]
+
+
+@pytest.mark.parametrize("panel,period_age,state,action", [
+    pytest.param((1, False, True), 300, "timing", "ok", id="playing-with-stale-period"),
+    pytest.param((0, False, True), None, "timing", "ok", id="playing-before-period-write"),
+    pytest.param((0, True, False), 30, "paused", "remind", id="paused-with-fresh-period"),
+    pytest.param((), None, "hidden", "ok", id="window-hidden-while-playing"),
+    pytest.param(None, 300, "paused", "remind", id="window-read-unavailable"),
+    pytest.param((0, None, True), 300, "paused", "remind", id="incomplete-controls"),
+])
+def test_cmd_check_prefers_live_timer_state(stage, monkeypatch, panel, period_age, state, action):
+    now = datetime(2026, 1, 2, 14, tzinfo=timezone.utc)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz) if tz is not None else now.replace(tzinfo=None)
+
+    monkeypatch.setattr(stage, "datetime", Clock)
+    monkeypatch.setattr(stage.workday, "workday_status", lambda *a, **kw: (True, "workday"))
+    sent = []
+    monkeypatch.setattr(stage.notify, "notify", lambda message, *a, **kw: sent.append(message))
+    monkeypatch.setenv("MONITASK_CENTER_LOG_STDOUT", "0")
+    stage.world.windows = controls(*panel) if panel else (None if panel is None else [])
+    periods = Path.home() / "Library/Application Support/Monitask/Periods"
+    periods.mkdir(parents=True)
+    if period_age is not None:
+        end = now - timedelta(seconds=period_age)
+        (periods / "period.json").write_text(json.dumps({"DateEnd": end.isoformat()}))
+
+    assert stage.cmd_check() == 0
+    last = stage.check.last_check()
+    assert (last["state"], last["action"]) == (state, action)
+    assert sent == ([stage.t("check.remind_paused")] if action == "remind" else [])
+    assert stage.world.opened == stage.world.pressed == stage.world.prompts == []
 
 
 def test_set_playing_presses_play_when_paused(stage):
