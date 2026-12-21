@@ -2,9 +2,9 @@
 
 ## Upgrade migrations (every release)
 
-"Update now" runs the **old** version's `cli._upgrade`; new code gets control only on its next
-run. Any change to installed state on a user's machine ships with a migration the new code runs
-by itself. Never "tell users to run install".
+"Update now" and `monitask-center update` start in the **old** CLI. Its post-install step
+imports the new package and runs the migration. Ship a migration with any change to installed
+state so existing users can apply it automatically during update.
 
 - **Triggers:** add/rename/remove a launchd job or change its plist (`launchd.render`); changes
   to `run.sh` / `MonitaskCenter.app` / `pylibs` (`install.render_runner`,
@@ -17,9 +17,15 @@ by itself. Never "tell users to run install".
   job; never raises: returns a message to log/print, on failure telling the user to run
   `monitask-center install`.
 - **Already covered:** new launchd job (`install_missing`); new settings key with a default
-  (`config.load`); moved runtime or stale `run.sh` (`install.migrate`). A changed plist of an
-  existing job is synced by `_upgrade` only from versions that have the sync step; older ones
-  need a migration.
+  (`config.load`); moved runtime or stale `run.sh` (`install.migrate`); updated package code copied
+  into the launchd runtime (`install.sync_package`). A changed plist of an existing job is synced
+  by `_upgrade` only from versions that have the sync step; older ones need a migration.
 - **Done =** a test that rebuilds the pre-upgrade state, runs the migration, asserts it is fixed
   and a no-op the second time; then recreate the old state on the real machine and run
   `monitask-center status`; note the upgrade behaviour in README.
+- **Release verification (including code-only changes):** On macOS with isolated install state,
+  test a clean install from the public release tag and run `monitask-center update` from the
+  previous release with its existing runtime and settings. Immediately after update, verify the
+  scheduled runtime has the new files and the settings are preserved, without rerunning
+  `install`. Check the runtime before issuing `monitask-center status`, since that command can
+  also run migrations. Report whether launchd and Accessibility were exercised on the host.
