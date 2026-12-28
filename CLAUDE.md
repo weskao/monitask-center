@@ -15,7 +15,11 @@ state so existing users can apply it automatically during update.
   breaks `run.sh` itself is repairable only from `cli._main` or `_upgrade`'s migrate step.
 - **Contract:** idempotent; a few stats when nothing to do; never boots out the running `check`
   job; never raises: returns a message to log/print, on failure telling the user to run
-  `monitask-center install`.
+  `monitask-center install`. The explicit updater instead calls `cli._finish_update()` in
+  the new package, using strict runtime-copy errors and a nonzero result on failed synchronization.
+  Keep that entry point compatible with previous releases; a pinned CLI tag alone must not certify
+  an installed runtime. Older releases embed the best-effort migration snippet and can only warn
+  on its first failure; rerun the new `update` command for a strict receipt.
 - **Already covered:** new launchd job (`install_missing`); new settings key with a default
   (`config.load`); moved runtime or stale `run.sh` (`install.migrate`); updated package code copied
   into the launchd runtime (`install.sync_package`). A changed plist of an existing job is synced

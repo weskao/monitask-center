@@ -158,8 +158,20 @@ def _start_update_check(argv: list[str]) -> update_check.Started | None:
 
 #: Runs in the NEW code after the reinstall: move/refresh the launchd runtime (run.sh embeds the
 #: package path, which a new tool venv can change), then install jobs a release added or changed.
-_MIGRATE = ("from monitask_center import config, install, launchd; s = config.load(); "
-            "m = install.migrate(s); m and print(m); launchd.sync(s)")
+def _finish_update() -> int:
+    """Confirm runtime publication even if the CLI itself already has the target tag."""
+    settings = config.load()
+    try:
+        if note := install.migrate(settings, strict=True):
+            print(note)
+        launchd.sync(settings)
+    except (install.InstallError, OSError, subprocess.SubprocessError) as exc:
+        print(t("update.runtime.failed", error=launchd.describe_error(exc)), file=sys.stderr)
+        return 1
+    return 0
+
+
+_MIGRATE = "from monitask_center import cli; raise SystemExit(cli._finish_update())"
 
 
 #: What "Update now" runs: reinstall the CLI from the release tag (no clone needed, never main's
@@ -225,6 +237,8 @@ def cmd_update() -> int:
     # No record = an index install: trust the version. A VCS install counts only when pinned to this tag.
     pinned = direct is None or (direct.get("vcs_info") or {}).get("requested_revision") == latest
     if pinned and __version__ == latest.removeprefix("v"):
+        if _finish_update():
+            return 1
         print(t("update.cmd.latest", current=__version__, latest=latest))
         return 0
     steps = _upgrade(update_check.UpdateAvailable(current=__version__, latest=latest))
@@ -258,7 +272,7 @@ def _main(raw: list[str]) -> int:
     i18n.set_language(config.load().language)  # before the parser so --help is localized
     parser = build_parser()
     args = parser.parse_args(raw)
-    if args.command not in ("install", "uninstall", *EXEC_COMMANDS):  # check migrates under launchd
+    if args.command not in ("install", "uninstall", "update", *EXEC_COMMANDS):  # check migrates under launchd
         # install.migrate first: it builds the runtime sync_drifted needs (and moves the activity job).
         # Notes also go to monitask.log, like the hourly check's, so an upgrade stays traceable later.
         for migrate in (lambda: install.migrate(config.load()), lambda: launchd.sync_drifted(config.load())):

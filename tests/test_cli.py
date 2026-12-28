@@ -188,18 +188,22 @@ def test_update_installs_the_release_tag_then_migrates_with_the_new_code():
     steps = cli._upgrade(update_check.UpdateAvailable(current="1.5.0", latest="v1.6.0"))
     assert steps[0] == ["uv", "tool", "install", "--force", "--from",
                         "git+https://github.com/weskao/monitask-center.git@v1.6.0", "monitask-center"]
-    assert steps[1][0] == sys.executable and "install.migrate" in steps[1][-1] and "launchd.sync" in steps[1][-1]
+    assert steps[1][0] == sys.executable and "cli._finish_update" in steps[1][-1]
 
 
 def test_update_migrate_message_ends_its_line(monkeypatch, capsys):
     # The next line ("🎉 ...updated") must not be glued onto the migration notice.
     monkeypatch.setattr(config, "load", lambda: None)
-    monkeypatch.setattr(install, "migrate", lambda s: "moved")
-    monkeypatch.setattr(launchd, "sync", lambda s: None)
-    exec(cli._MIGRATE, {})
+    monkeypatch.setattr(install, "migrate", lambda s, **kw: "moved")
+    monkeypatch.setattr(launchd, "sync", lambda s, **kw: None)
+    with pytest.raises(SystemExit) as exit:
+        exec(cli._MIGRATE, {})
+    assert exit.value.code == 0
     assert capsys.readouterr().out == "moved\n"
-    monkeypatch.setattr(install, "migrate", lambda s: None)
-    exec(cli._MIGRATE, {})
+    monkeypatch.setattr(install, "migrate", lambda s, **kw: None)
+    with pytest.raises(SystemExit) as exit:
+        exec(cli._MIGRATE, {})
+    assert exit.value.code == 0
     assert capsys.readouterr().out == ""
 
 
@@ -240,5 +244,6 @@ def test_commands_migrate_the_activity_schedule(monkeypatch, capsys):
 def test_update_now_migrates_the_activity_job_with_the_new_code(monkeypatch, capsys):
     # "Update now" runs the old release's _MIGRATE string; only install.migrate and launchd.sync reach new code.
     monkeypatch.setattr(launchd, "migrate_activity", lambda: "activity moved")
-    exec(cli._MIGRATE, {})
+    exec("from monitask_center import config, install, launchd; s = config.load(); "
+         "m = install.migrate(s); m and print(m); launchd.sync(s)", {})
     assert "activity moved" in capsys.readouterr().out

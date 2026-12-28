@@ -15,5 +15,6 @@
   "update.cmd.updating": "⬆️  正在更新 monitask-center {current} → {latest}:`{command}` ...",
   "update.cmd.done": "🎉 monitask-center 已更新到 {latest}!",
   "update.cmd.local": "ℹ️  已改以 uv tool 安裝;{path} 的副本沒有變動。",
+  "update.runtime.failed": "❌ 背景執行環境同步未完成:{error}。請再次執行 monitask-center update。",
   "update.cmd.failed": "❌ 更新沒有完成 — 請自行執行:{command},再執行 monitask-center status"
 }

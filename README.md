@@ -215,8 +215,9 @@ make help        # 列出全部
 
 `monitask-center update`(或 `monitask-center --update`)一定會停在最新的發行版本標籤，不看 TTL 快取、也不受「檢查更新」開關與「略過到下一版」影響：
 
-- 只有「執行中的版本等於最新標籤」**且**「安裝來源就是該標籤」(PEP 610 `direct_url.json` 的 `requested_revision`；沒有這份紀錄時以版本為準)才算最新，印出 `✅ … 已是最新版本` 後結束，不安裝任何東西。
+- 只有「執行中的版本等於最新標籤」**且**「安裝來源就是該標籤」(PEP 610 `direct_url.json` 的 `requested_revision`；沒有這份紀錄時以版本為準)才算最新，先同步已安裝的背景執行環境；成功才印出 `✅ … 已是最新版本`，不重新安裝 CLI。
 - 其餘情況(舊版、比標籤新的版本、從 `main` 或某個 commit 安裝、從本機 checkout / editable 安裝)都會執行與「立即更新」完全相同的步驟：`uv tool install --force --from git+…@<標籤>`，再用新版程式同步執行環境與 launchd。從本機 checkout 安裝時會額外提示 checkout 本身沒有變動。
+- 背景套件同步失敗時回傳 1，即使 CLI 已更新；重新執行 `monitask-center update` 可在不重新安裝 CLI 的情況下重試。從 1.12.4 等舊版啟動的首次更新仍使用舊的同步指令，可能僅印出警告而回傳 0；請再執行新版 `monitask-center update` 確認同步結果。
 - 結束時不會再跳出指令後的更新詢問。
 - 不接受其他參數：`update --help`、`update foo` 一律拒絕，不會安裝。
 

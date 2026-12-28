@@ -416,11 +416,13 @@ def ensure_runtime(p: Paths | None = None) -> bool:
     return True
 
 
-def migrate(settings: config.Settings) -> str | None:
+def migrate(settings: config.Settings, *, strict: bool = False) -> str | None:
     """Upgrade migrations (any CLI command, and "Update now", which reaches new code only through here):
     the runtime below, then launchd.migrate_activity and the activity copy's code. -> lines to print when
-    something was done, else None."""
-    notes = (_migrate_runtime(settings), launchd.migrate_activity(), _migrate_activity_code())
+    something was done, else None. Strict updates propagate runtime-copy errors; ordinary calls retain the
+    best-effort warning contract."""
+    notes = (_migrate_runtime(settings, strict=strict), launchd.migrate_activity(),
+             _migrate_activity_code(strict=strict))
     return "\n".join(note for note in notes if note) or None
 
 
@@ -432,10 +434,10 @@ def _stamp(path: Path) -> tuple[int, int] | None:
     return st.st_size, st.st_mtime_ns
 
 
-def _migrate_activity_code() -> str | None:
+def _migrate_activity_code(*, strict: bool = False) -> str | None:
     """Bring the activity job's copy (made by activity/install.sh) to this release's ACTIVITY_FILES and package:
     1.9.5 and older left it at whatever checkout last installed it, without `run.sh record`. A few stats when
-    current; never raises. -> a line to print when it did something, else None."""
+    current; best effort unless strict. -> a line to print when it did something, else None."""
     act = launchd.activity_runner().parent
     if launchd.runner("activity") != str(launchd.activity_runner()) or not act.is_dir():
         return None  # not installed, or still on its checkout (launchd.migrate_activity moves it first)
@@ -449,15 +451,17 @@ def _migrate_activity_code() -> str | None:
             (act / f".{name}.new").replace(act / name)
         package = _sync_package_into(act / "src")
     except OSError as exc:
+        if strict:
+            raise
         return t("install.err.activity_code", error=launchd.describe_error(exc))
     return t("install.activity.synced", path=act) if changed or package else None
 
 
-def _migrate_runtime(settings: config.Settings) -> str | None:
+def _migrate_runtime(settings: config.Settings, *, strict: bool = False) -> str | None:
     """launchd jobs run data_dir()/run.sh.
 
     1.5.0 and older ran them from the checkout. Costs a few stats and two plist reads when there is
-    nothing to do; never raises. -> a line to print when it did something, else None."""
+    nothing to do; best effort unless strict. -> a line to print when it did something, else None."""
     if not launchd.is_installed():
         return None
     try:
@@ -466,5 +470,7 @@ def _migrate_runtime(settings: config.Settings) -> str | None:
         if jobs:
             launchd.install(settings, jobs)
     except (InstallError, subprocess.SubprocessError, OSError) as exc:
+        if strict:
+            raise
         return t("install.err.migrate", error=launchd.describe_error(exc))
     return t("install.migrated", path=config.RUNNER.parent) if moved or jobs else None

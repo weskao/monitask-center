@@ -1,5 +1,6 @@
 """Installer tests: tmp project/HOME and a fake subprocess layer; nothing real is ever run."""
 
+import json
 import os
 import plistlib
 import shutil
@@ -12,7 +13,7 @@ from threading import Event
 
 import pytest
 
-from monitask_center import config, install, launchd, telegram
+from monitask_center import cli, config, install, launchd, telegram, update_check
 from monitask_center.config import Settings
 from monitask_center.i18n import t
 
@@ -570,3 +571,74 @@ def test_migrate_moves_a_runner_off_the_package_in_place_once(system, tmp_path, 
     assert install.migrate(Settings()) == t("install.migrated", path=p.root)
     assert f"{p.pylibs}:{p.src}" in p.runner_sh.read_text() and (p.src / "monitask_center/engine.py").is_file()
     assert install.migrate(Settings()) is None
+
+
+def test_update_receipt_requires_published_runtime(tmp_path, monkeypatch, capsys):
+    """Successful CLI reinstall must not conceal a failed runtime swap."""
+    pkg = _package(tmp_path, monkeypatch)
+    (pkg / "assets").mkdir()
+    (pkg / "assets/remind-paused.mp3").write_bytes(b"old")
+    p = install.Paths()
+    p.python_runner.parent.mkdir(parents=True)
+    p.python_runner.write_text(PYTHON_VERSION)
+    p.pylibs.mkdir()
+    install.ensure_runtime(p)
+    installed = p.src / "monitask_center"
+    (pkg / "engine.py").write_text("new release code")
+    (pkg / "assets/remind-paused.mp3").write_bytes(b"new sound")
+    monkeypatch.setattr(launchd, "is_installed", lambda: True)
+    monkeypatch.setattr(launchd, "foreign_jobs", lambda: [])
+    monkeypatch.setattr(launchd, "stale_jobs", lambda s: [])
+    monkeypatch.setattr(update_check, "fetch_github", lambda *a: json.dumps({"tag_name": "v2.0.0"}))
+    monkeypatch.setattr(cli, "__version__", "1.12.4")
+    monkeypatch.setattr(cli, "_direct_url", lambda: None)
+    calls = []
+
+    def fake_run(command, **kwargs):
+        calls.append(command)
+        if command[0] == "uv":
+            return subprocess.CompletedProcess(command, 0)
+        assert command[1] == "-c"
+        try:
+            exec(command[2], {})
+        except SystemExit as exc:
+            return subprocess.CompletedProcess(command, exc.code)
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    real_rename = Path.rename
+
+    def fail_publish(self, destination):
+        if self.name == ".monitask_center.new":
+            raise OSError("publish interrupted")
+        return real_rename(self, destination)
+
+    with monkeypatch.context() as fault:
+        fault.setattr(Path, "rename", fail_publish)
+        assert cli.cmd_update() == 1
+        assert len(calls) == 2
+        assert (installed / "engine.py").read_text() == "v1\n"
+        assert (installed / "assets/remind-paused.mp3").read_bytes() == b"old"
+        output = capsys.readouterr()
+        assert t("update.cmd.done", latest="v2.0.0") not in output.out
+        assert "publish interrupted" in output.err
+        # The CLI is now pinned, but its runtime is not. A retry while the fault
+        # remains must still fail and must not reinstall the CLI.
+        monkeypatch.setattr(cli, "__version__", "2.0.0")
+        assert cli.main(["update"]) == 1
+        assert t("update.cmd.latest", current="2.0.0", latest="v2.0.0") not in capsys.readouterr().out
+        assert len(calls) == 2
+        # Ordinary status must remain best-effort and usable.
+        monkeypatch.setattr(cli, "cmd_status", lambda: 0)
+        assert cli.main(["status"]) == 0
+        assert "publish interrupted" in capsys.readouterr().err
+        # v1.12.4 embeds this literal in the OLD CLI before reinstall. The
+        # new migration preserves that contract, including its warning.
+        exec("from monitask_center import config, install, launchd; s = config.load(); "
+             "m = install.migrate(s); m and print(m); launchd.sync(s)", {})
+        assert "publish interrupted" in capsys.readouterr().out
+
+    assert cli.main(["update"]) == 0
+    assert len(calls) == 2
+    assert (installed / "engine.py").read_text() == "new release code"
+    assert (installed / "assets/remind-paused.mp3").read_bytes() == b"new sound"
