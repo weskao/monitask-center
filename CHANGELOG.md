@@ -1,3 +1,17 @@
+## [1.12.4] - 2026-12-28
+
+### 🚀 Features
+
+- Play sound for repeated pause reminders
+- Refine paused reminder sound
+
+### 🐛 Bug Fixes
+
+- Send pause alerts during sound playback
+
+### 📚 Documentation
+
+- **release:** Verify installed upgrade behavior
 ## [1.12.3] - 2026-12-21
 
 ### 🐛 Bug Fixes
