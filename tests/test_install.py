@@ -6,7 +6,9 @@ import shutil
 import stat
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 
 import pytest
 
@@ -430,6 +432,102 @@ def test_sync_package_copies_the_package_once_and_follows_edits(tmp_path, monkey
     assert (copy / "engine.py").read_text() == "v2, edited in the checkout\n"
     assert not (copy / "locales/core.json").exists()
     assert sorted(x.name for x in p.src.iterdir()) == ["monitask_center"]  # no staging leftovers
+
+
+def test_sync_package_rolls_back_failed_publish_then_retries(tmp_path, monkeypatch):
+    pkg = _package(tmp_path, monkeypatch)
+    p = install.Paths()
+    copy = p.src / "monitask_center"
+    install.sync_package(p)
+    (pkg / "engine.py").write_text("v2 newer runtime\n")
+    real_rename = Path.rename
+
+    def fail_publish(self, destination):
+        if self.name == ".monitask_center.new":
+            raise OSError("publish interrupted")
+        return real_rename(self, destination)
+
+    with monkeypatch.context() as fault:
+        fault.setattr(Path, "rename", fail_publish)
+        with pytest.raises(OSError, match="publish interrupted"):
+            install.sync_package(p)
+        assert (copy / "engine.py").read_text() == "v1\n"
+    assert install.sync_package(p)
+    assert (copy / "engine.py").read_text() == "v2 newer runtime\n"
+    assert not install.sync_package(p)
+
+
+def test_sync_package_recovers_interrupted_exchange_before_copy(tmp_path, monkeypatch):
+    pkg = _package(tmp_path, monkeypatch)
+    p = install.Paths()
+    copy = p.src / "monitask_center"
+    install.sync_package(p)
+    old = p.src / ".monitask_center.old"
+    copy.rename(old)
+    (pkg / "engine.py").write_text("v2 newer runtime\n")
+
+    def fail_copy(*_args, **_kwargs):
+        raise OSError("staging interrupted")
+
+    with monkeypatch.context() as fault:
+        fault.setattr(shutil, "copytree", fail_copy)
+        with pytest.raises(OSError, match="staging interrupted"):
+            install.sync_package(p)
+        # Restore before any cleanup or new staging attempt.
+        assert (copy / "engine.py").read_text() == "v1\n"
+    assert install.sync_package(p)
+    assert (copy / "engine.py").read_text() == "v2 newer runtime\n"
+    assert not old.exists()
+    assert not install.sync_package(p)
+
+
+def test_sync_package_serializes_overlapping_writers(tmp_path, monkeypatch):
+    pkg = _package(tmp_path, monkeypatch)
+    p = install.Paths()
+    install.sync_package(p)
+    (pkg / "engine.py").write_text("v2 newer runtime\n")
+    real_copytree = shutil.copytree
+    first_copy, second_copy, second_started, release = (Event() for _ in range(4))
+
+    def pause_copy(source, *args, **kwargs):
+        if source == pkg:
+            if first_copy.is_set():
+                second_copy.set()
+            else:
+                first_copy.set()
+                assert release.wait(5)
+        return real_copytree(source, *args, **kwargs)
+
+    def second_writer():
+        second_started.set()
+        return install.sync_package(p)
+
+    monkeypatch.setattr(shutil, "copytree", pause_copy)
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        first = workers.submit(install.sync_package, p)
+        assert first_copy.wait(5)
+        second = workers.submit(second_writer)
+        assert second_started.wait(5)
+        try:
+            overlap = second_copy.wait(0.5)
+        finally:
+            release.set()
+        assert not overlap
+        assert first.result(timeout=5) is True
+        assert second.result(timeout=5) is False
+    assert (p.src / "monitask_center/engine.py").read_text() == "v2 newer runtime\n"
+
+
+def test_sync_package_updates_real_reminder_sound(tmp_path):
+    p = install.Paths()
+    copy = p.src / "monitask_center"
+    shutil.copytree(install.PACKAGE, copy)
+    sound = copy / "assets/remind-paused.mp3"
+    sound.unlink()  # simulate installed version before 1.12.4
+    assert install.sync_package(p)
+    assert sound.read_bytes() == (install.PACKAGE / "assets/remind-paused.mp3").read_bytes()
+    assert sound.stat().st_size > 0
+    assert not install.sync_package(p)
 
 
 @pytest.mark.parametrize("where", ["_activity", "../../activity"])  # the wheel's copy, an editable checkout's

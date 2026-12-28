@@ -10,6 +10,7 @@ checkout: the CLI may be a `uv tool install --from git+...@vX.Y.Z` copy with no 
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import getpass
 import io
 import os
@@ -219,22 +220,45 @@ def _manifest(root: Path) -> dict[str, tuple[int, int]]:
 def sync_package(p: Paths) -> bool:
     """Copy PACKAGE into p.src when any file differs in size or mtime -> whether it changed.
 
-    A few dozen stats when current. The copy is built beside the target and swapped in by rename, so a
-    launchd tick never imports a half-copied package."""
+    A few dozen stats when current. Serialize writers, stage the complete copy, and restore
+    the previous package if publishing fails. A subsequent invocation repairs an interrupted swap."""
     return _sync_package_into(p.src)
 
 
 def _sync_package_into(src: Path) -> bool:
     target = src / PACKAGE.name
-    if target == PACKAGE or _manifest(PACKAGE) == _manifest(target):
+    if target == PACKAGE:
         return False
+    src.mkdir(parents=True, exist_ok=True)
+    # Keep a stable lock inode across updates, outside the package being renamed.
+    with (src.parent / f".{src.name}.{PACKAGE.name}.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return _sync_package_locked(src, target)
+
+
+def _sync_package_locked(src: Path, target: Path) -> bool:
     staging, old = src / f".{PACKAGE.name}.new", src / f".{PACKAGE.name}.old"
+    # A previous process may have stopped between the two renames. Recover the old
+    # complete package BEFORE cleaning staging or attempting another copy.
+    recovered = old.exists() and not target.exists()
+    if recovered:
+        old.rename(target)
+    if _manifest(PACKAGE) == _manifest(target):
+        for leftover in (staging, old):
+            shutil.rmtree(leftover, ignore_errors=True)
+        return recovered
     for leftover in (staging, old):
         shutil.rmtree(leftover, ignore_errors=True)
     shutil.copytree(PACKAGE, staging, ignore=shutil.ignore_patterns("__pycache__"))
     if target.exists():
         target.rename(old)
-    staging.rename(target)
+    try:
+        staging.rename(target)
+    except BaseException:
+        # If rollback itself fails, retain .old for recovery on the next invocation.
+        if old.exists() and not target.exists():
+            old.rename(target)
+        raise
     shutil.rmtree(old, ignore_errors=True)
     return True
 
