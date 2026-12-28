@@ -35,6 +35,7 @@ from monitask_center.status import action_text, reason_text, state_text
 
 APP_NAME = "Monitask"
 REMIND_IMAGE = Path(__file__).parent / "assets" / "remind.jpeg"  # 1:1; sent from the 2nd reminder on
+REMIND_SOUND = REMIND_IMAGE.with_name("remind-paused.mp3")
 AX_API_DISABLED = -25211
 AX_TIMEOUT_S = 10.0
 LAUNCH_TIMEOUT_S = 30   # max wait after `open -a` for the Play/Pause controls to appear
@@ -257,6 +258,11 @@ def cmd_check() -> int:
     if action == "remind":
         paused = state == "paused"
         if again:  # still not timing after a reminder today: louder, with the picture
+            if paused:
+                try:
+                    subprocess.run(["/usr/bin/afplay", str(REMIND_SOUND)], timeout=5, check=True)
+                except (OSError, subprocess.SubprocessError) as exc:
+                    notify.log(f"Could not play the paused reminder sound: {exc}")
             key = "check.remind_again_paused" if paused else "check.remind_again_not_running"
             notify.notify(t(key), settings.telegram, photo=REMIND_IMAGE)
         else:

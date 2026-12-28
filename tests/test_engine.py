@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import os
+import subprocess
 import sys
 import types
 from datetime import date, datetime, timedelta, timezone
@@ -149,10 +150,12 @@ def test_read_state_missing_directory_is_unknown(engine):
 
 @pytest.fixture
 def routed(engine, monkeypatch):
-    """cmd_check with the clock, calendar and notifier replaced by recorders."""
+    """cmd_check with the clock, calendar and notifications replaced by recorders."""
     sent = []
     reads = []
     photos = []
+    engine.played = []
+    monkeypatch.setattr(engine.subprocess, "run", lambda argv, **_kw: engine.played.append(argv))
     monkeypatch.setattr(engine.notify, "notify",
                         lambda msg, tg=True, photo=None: sent.append((msg, tg)) or photos.append(photo))
     engine.photos = photos
@@ -458,14 +461,36 @@ def test_cmd_check_mid_session_paused_only_reminds(routed):
     assert routed.sent[0][0] == routed.t("check.remind_paused")
 
 
-def test_cmd_check_repeat_reminder_escalates_with_the_picture(routed):
-    routed.world.hour, routed.world.state = 14, "paused"
+@pytest.mark.parametrize("state", ["paused", "not-running"])
+def test_cmd_check_plays_sound_only_for_the_repeated_paused_reminder(routed, state):
+    routed.world.hour, routed.world.state = 14, state
+    suffix = state.replace("-", "_")
     routed.cmd_check()
+    assert routed.played == []
     routed.world.hour = 15
     routed.cmd_check()
-    assert [m for m, _ in routed.sent] == [routed.t("check.remind_paused"), routed.t("check.remind_again_paused")]
+    assert [m for m, _ in routed.sent] == [routed.t(f"check.remind_{suffix}"),
+                                          routed.t(f"check.remind_again_{suffix}")]
     assert routed.photos == [None, routed.REMIND_IMAGE]
     assert routed.REMIND_IMAGE.is_file()
+    sound = routed.REMIND_IMAGE.with_name("remind-paused.mp3")
+    assert routed.played == ([["/usr/bin/afplay", str(sound)]] if state == "paused" else [])
+    assert sound.is_file()
+
+
+def test_cmd_check_keeps_the_escalated_notification_if_playback_fails(routed, monkeypatch):
+    from monitask_center import check
+
+    def failed(argv, **_kw):
+        raise subprocess.CalledProcessError(1, argv)
+
+    routed.world.state = "paused"
+    routed.cmd_check()
+    monkeypatch.setattr(routed.subprocess, "run", failed)
+    routed.world.hour = 15
+    assert routed.cmd_check() == 0
+    assert routed.photos == [None, routed.REMIND_IMAGE]
+    assert check.last_check()["action"] == "remind"
 
 
 def test_cmd_check_locked_screen_between_reminders_keeps_the_escalation(routed):
