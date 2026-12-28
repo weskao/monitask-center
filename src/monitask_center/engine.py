@@ -23,6 +23,7 @@ import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from threading import Thread
 
 import AppKit
 import ApplicationServices as AX
@@ -222,6 +223,13 @@ def press(action: str, telegram: bool) -> str:
     return action if ok else f"{action}_failed"
 
 
+def _play_reminder_sound() -> None:
+    try:
+        subprocess.run(["/usr/bin/afplay", str(REMIND_SOUND)], timeout=5, check=True)
+    except (OSError, subprocess.SubprocessError) as exc:
+        notify.log(f"Could not play the paused reminder sound: {exc}")
+
+
 def cmd_check() -> int:
     os.environ["MONITASK_CENTER_LOG_STDOUT"] = "1"  # launchd stdout keeps its lines
     settings = config.load()
@@ -258,13 +266,20 @@ def cmd_check() -> int:
     if action == "remind":
         paused = state == "paused"
         if again:  # still not timing after a reminder today: louder, with the picture
+            playback = None
             if paused:
+                playback = Thread(target=_play_reminder_sound)
                 try:
-                    subprocess.run(["/usr/bin/afplay", str(REMIND_SOUND)], timeout=5, check=True)
-                except (OSError, subprocess.SubprocessError) as exc:
-                    notify.log(f"Could not play the paused reminder sound: {exc}")
+                    playback.start()
+                except RuntimeError as exc:
+                    notify.log(f"Could not start the paused reminder sound: {exc}")
+                    playback = None
             key = "check.remind_again_paused" if paused else "check.remind_again_not_running"
-            notify.notify(t(key), settings.telegram, photo=REMIND_IMAGE)
+            try:
+                notify.notify(t(key), settings.telegram, photo=REMIND_IMAGE)
+            finally:
+                if playback is not None:
+                    playback.join()
         else:
             key = "check.remind_paused" if paused else "check.remind_not_running"
             notify.notify(t(key), settings.telegram)

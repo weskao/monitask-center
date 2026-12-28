@@ -7,6 +7,7 @@ import types
 from datetime import date, datetime, timedelta, timezone
 from datetime import time as dt_time
 from pathlib import Path
+from threading import Event
 
 import pytest
 
@@ -476,6 +477,28 @@ def test_cmd_check_plays_sound_only_for_the_repeated_paused_reminder(routed, sta
     sound = routed.REMIND_IMAGE.with_name("remind-paused.mp3")
     assert routed.played == ([["/usr/bin/afplay", str(sound)]] if state == "paused" else [])
     assert sound.is_file()
+
+
+def test_cmd_check_sends_escalated_notification_while_sound_is_playing(routed, monkeypatch):
+    playback_started, notification_started = Event(), Event()
+    overlapped = []
+
+    def play(_argv, **_kw):
+        playback_started.set()
+        overlapped.append(notification_started.wait(timeout=1))
+
+    def send(_message, _telegram, *, photo):
+        assert photo == routed.REMIND_IMAGE
+        assert playback_started.wait(timeout=1)
+        notification_started.set()
+
+    routed.world.state = "paused"
+    routed.cmd_check()
+    routed.world.hour = 15
+    monkeypatch.setattr(routed.subprocess, "run", play)
+    monkeypatch.setattr(routed.notify, "notify", send)
+    assert routed.cmd_check() == 0
+    assert overlapped == [True]
 
 
 def test_cmd_check_keeps_the_escalated_notification_if_playback_fails(routed, monkeypatch):
